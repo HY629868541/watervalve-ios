@@ -141,3 +141,27 @@ xcodegen generate
 蓝牙扫描/连接、FF00/FF01/FF02、20B 分片写、0x23 双布局解析、0x85 流水解析、
 云端发码/登录、`/device/info/mac` 设备识别、`rateOrder` 下单、`0x21` 开阀、`0x22` 关阀、
 **关阀后断开重连再采集**、上传拿 clData、AES 解出清账码写 `0x86`、底部常驻实时日志。
+
+---
+
+## 8. 实际构建验证（2026-11-30）
+
+本工程已在 GitHub 托管 Runner 上**真实编译通过**：
+
+| 项 | 结果 |
+|---|---|
+| Runner | `macos-15`（`macos-14` 在该仓库报 `The configuration 'macos-14-arm64-us-xl' is not supported`，已换成 15） |
+| Xcode | 16.4 / iPhoneOS 18.5 SDK |
+| Swift 类型检查 | 通过（`swiftc -typecheck`） |
+| 编译 | `BUILD SUCCEEDED`，`-O -whole-module-optimization`，arm64 |
+| 产物 | `WaterValve-unsigned.ipa`（约 173 KB，`Payload` 内 604 KB 可执行文件，无 `_CodeSignature`） |
+| 产物校验 | Info.plist：`com.eta.watervalve` / 1.0.0 / MinimumOSVersion 15.0 / 两个蓝牙权限键 / ATS 仅放行局域网 / arm64 + bluetooth-le |
+
+### 构建过程中修掉的两个真实问题
+
+1. **Runner 标签**：`macos-14` 在该账号下解析成 `macos-14-arm64-us-xl` 并直接 cancelled，改用 `macos-15` 后才正常排队执行。
+2. **Info.plist 被冲掉**：XcodeGen 的 `info:` 指令是**生成** plist 而不是引用，生成时把手写的蓝牙权限键全丢了（产物里 `NSBluetoothAlwaysUsageDescription` 为 None，装上会没有蓝牙权限）。
+   改为 `INFOPLIST_FILE: Resources/Info.plist` + `GENERATE_INFOPLIST_FILE: NO` 后恢复正常。
+
+> 仓库默认 **public**：私有仓库在该账号下拿不到 macOS runner。代码里没有任何密钥，公开是安全的；
+> 若改回私有，构建大概率会被取消。
