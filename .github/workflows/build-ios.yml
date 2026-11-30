@@ -1,0 +1,148 @@
+name: Build iOS IPA
+
+# 手机网页就能点「Run workflow」触发
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: "Bundle Identifier（要和你描述文件里的 App ID 对得上）"
+        required: false
+        default: "com.eta.watervalve"
+      marketing_version:
+        description: "版本号 CFBundleShortVersionString"
+        required: false
+        default: "1.0.0"
+      build_number:
+        description: "构建号 CFBundleVersion（同一版本号重装要往上加）"
+        required: false
+        default: "1"
+  push:
+    branches: [ main ]
+    paths:
+      - "Sources/**"
+      - "Resources/**"
+      - "project.yml"
+      - ".github/workflows/build-ios.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: macOS 编译（未签名 IPA）
+    runs-on: macos-14
+    timeout-minutes: 45
+    env:
+      BUNDLE_ID: ${{ inputs.bundle_id || 'com.eta.watervalve' }}
+      MARKETING_VERSION: ${{ inputs.marketing_version || '1.0.0' }}
+      BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}
+
+    steps:
+      - name: 拉取仓库
+        uses: actions/checkout@v4
+
+      # 手机上只上传了一个 zip 也能跑：仓库根目录没有 project.yml 就自动解压
+      - name: 准备源码
+        run: |
+          set -euo pipefail
+          if [ -f project.yml ] && [ -d Sources ]; then
+            echo "源码已在仓库里"
+          else
+            ZIP=$(/usr/bin/find . -maxdepth 1 -name '*.zip' -print -quit)
+            if [ -z "$ZIP" ]; then
+              echo "::error::仓库根目录既没有 project.yml 也没有 zip"
+              ls -la
+              exit 1
+            fi
+            echo "发现压缩包：$ZIP，开始解压"
+            /usr/bin/unzip -q -o "$ZIP" -d _unzipped
+            ROOT=$(/usr/bin/find _unzipped -maxdepth 3 -name project.yml -print -quit)
+            if [ -z "$ROOT" ]; then
+              echo "::error::压缩包里没有 project.yml"
+              /usr/bin/find _unzipped -maxdepth 3 | head -40
+              exit 1
+            fi
+            cp -R "$(dirname "$ROOT")"/. .
+            rm -rf _unzipped
+          fi
+          ls -la
+
+      - name: 环境信息（Xcode / SDK）
+        run: |
+          sw_vers
+          xcodebuild -version
+          echo "iPhoneOS SDK = $(xcrun --sdk iphoneos --show-sdk-version)"
+          xcodebuild -showsdks | sed -n '1,40p'
+
+      - name: 安装 XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: 生成 .xcodeproj
+        run: |
+          xcodegen generate --spec project.yml
+          xcodebuild -list -project WaterValve.xcodeproj
+
+      - name: Swift 类型检查
+        run: bash scripts/typecheck.sh 2>&1 | tee build.log
+
+      - name: 编译（Release · 不签名）
+        run: bash scripts/build-unsigned.sh 2>&1 | tee -a build.log
+
+      - name: 打包未签名 IPA
+        run: bash scripts/package-ipa.sh 2>&1 | tee -a build.log
+
+      # ………… 以下两步只有仓库变量 SIGN_ENABLED=true 时才会执行 …………
+      - name: 可选 · 导入 P12 与描述文件
+        if: ${{ vars.SIGN_ENABLED == 'true' }}
+        env:
+          P12_BASE64: ${{ secrets.P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          PROVISION_BASE64: ${{ secrets.PROVISION_BASE64 }}
+        run: bash scripts/import-signing.sh 2>&1 | tee -a build.log
+
+      - name: 可选 · Archive 并导出已签名 IPA
+        if: ${{ vars.SIGN_ENABLED == 'true' }}
+        env:
+          TEAM_ID: ${{ secrets.TEAM_ID }}
+          EXPORT_METHOD: ${{ vars.EXPORT_METHOD || 'development' }}
+        run: bash scripts/build-signed.sh 2>&1 | tee -a build.log
+
+      - name: 上传 IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: WaterValve-ipa
+          path: dist/*.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 上传构建日志（成功失败都留）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            build.log
+            dist/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: 结果摘要
+        if: always()
+        run: |
+          {
+            echo "### 构建结果"
+            echo ""
+            echo "- Bundle ID: \`$BUNDLE_ID\`"
+            echo "- 版本: \`$MARKETING_VERSION ($BUILD_NUMBER)\`"
+            echo ""
+            echo "产物在本次运行的 **Artifacts → WaterValve-ipa**，下载后交给全能签。"
+          } >> "$GITHUB_STEP_SUMMARY"
+          ls -lh dist || true

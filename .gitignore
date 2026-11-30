@@ -1,0 +1,17 @@
+# XcodeGen 现场生成，不入库
+WaterValve.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+
+# 构建产物
+build/
+dist/
+dist-signed/
+Payload/
+*.ipa
+*.xcarchive
+*.log
+
+# 临时
+_unzipped/
+.DS_Store
