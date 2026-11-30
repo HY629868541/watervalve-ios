@@ -34,7 +34,7 @@ concurrency:
 jobs:
   build:
     name: macOS 编译（未签名 IPA）
-    runs-on: macos-13
+    runs-on: macos-15
     timeout-minutes: 45
     env:
       BUNDLE_ID: ${{ inputs.bundle_id || 'com.eta.watervalve' }}
