@@ -228,6 +228,8 @@ struct ContentView: View {
     @ObservedObject private var log = Log.shared
 
     @State private var logOpen = true
+    @State private var shareURL: URL?
+    @State private var showShare = false
     @State private var pulse = false
 
     private var canLogin: Bool { model.phone.count == 11 && !model.code.isEmpty && !model.busy }
@@ -539,6 +541,23 @@ struct ContentView: View {
         return Color.white.opacity(0.82)
     }
 
+    /// 把当前日志写成 txt 再调系统分享（微信/QQ/文件都能收），方便导出来看
+    private func exportLog() {
+        let text = log.lines.isEmpty ? "（没有日志）" : log.text
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyyMMdd-HHmmss"
+        let name = "watervalve-log-" + fmt.string(from: Date()) + ".txt"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        do {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            shareURL = url
+            showShare = true
+            Log.add("日志已导出：\(name)（\(log.lines.count) 行）")
+        } catch {
+            Log.add("导出日志失败：\(error.localizedDescription)")
+        }
+    }
+
     private var logPane: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
@@ -550,6 +569,8 @@ struct ContentView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(.white)
                 Spacer()
+                Button("分享") { exportLog() }
+                    .buttonStyle(MiniPillStyle())
                 Button("复制") {
                     UIPasteboard.general.string = log.text
                 }
@@ -605,6 +626,11 @@ struct ContentView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .sheet(isPresented: $showShare) {
+            if let url = shareURL {
+                ShareSheet(items: [url])
+            }
+        }
         .background(
             // 深色玻璃底，让白色日志字在任何背景色上都清晰
             ZStack {
@@ -620,6 +646,17 @@ struct ContentView: View {
             .ignoresSafeArea(edges: .bottom)
         )
     }
+}
+
+/// 系统分享面板（iOS 15 没有 ShareLink）
+struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
 /// 只有上方两角是圆角

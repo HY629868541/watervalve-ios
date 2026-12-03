@@ -53,7 +53,7 @@ enum Cloud {
 
     static let officialBase = "https://v3-api.china-qzxy.cn"
     static let ua = "okhttp/4.2.2"
-    static let version = "6.5.26"
+    static let version = "6.5.30"
     static let bigTypeId = 4
     static let smallTypeId = 1
 
@@ -169,7 +169,10 @@ enum Cloud {
             ("macAddress", mac),
             ("bigTypeId", String(bigTypeId)),
             ("userId", s.userId),
-            ("accountId", s.accountId)
+            ("accountId", s.accountId),
+            // 云端自 2026-12 起对下单接口做客户端门禁：缺 phoneSystem 会直接回
+            // 「系统版本错误,请更新到最新版本」（与安卓端同因），补上即可通过
+            ("phoneSystem", "ios")
         ]
         let json = try await request("POST", "/order/ali/downRate/bluetooth/rateOrder", params, nil)
         try check(json, what: "下单失败")
@@ -198,7 +201,8 @@ enum Cloud {
             ("xfData", lower),
             ("randomNumber", randomNumber),
             ("signature", sig),
-            ("projectId", s.projectId)
+            ("projectId", s.projectId),
+            ("phoneSystem", "ios")   // 结算上传同样有这道门禁
         ]
         var attempt = 0
         while true {
